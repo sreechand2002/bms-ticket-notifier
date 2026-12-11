@@ -8,14 +8,25 @@ from curl_cffi import requests
 STATE_FILE = Path("bms_state.json")
 
 
+def sanitize_url(raw_url: str) -> str:
+    """Strips accidental Markdown links, brackets, quotes, and whitespace."""
+    url = raw_url.strip().strip("<>\"'")
+    # Handle accidental Markdown link format: [https://...](https://...)
+    md_match = re.match(r"^\[([^\]]+)\]\(([^)]+)\)$", url)
+    if md_match:
+        url = md_match.group(2).strip()
+    url = url.strip("[]()<>\"' \t\r\n")
+    if not url.startswith(("http://", "https://")):
+        raise ValueError(f"Invalid BMS_URL format: {url!r}")
+    return url
+
+
 def fetch_event_state(url: str) -> dict:
+    clean_url = sanitize_url(url)
+
     resp = requests.get(
-        url,
+        clean_url,
         impersonate="chrome",
-        headers={
-            "Accept-Language": "en-IN,en;q=0.9",
-            "Referer": "https://in.bookmyshow.com/",
-        },
         timeout=30,
     )
     resp.raise_for_status()
@@ -25,7 +36,7 @@ def fetch_event_state(url: str) -> dict:
         raise RuntimeError("Blocked by Cloudflare challenge")
 
     soup = BeautifulSoup(html, "html.parser")
-    title = soup.title.string.strip() if soup.title and soup.title.string else url
+    title = soup.title.string.strip() if soup.title and soup.title.string else clean_url
 
     # Extract embedded Next.js / initial state JSON if present
     page_data = {}
@@ -86,7 +97,7 @@ def fetch_event_state(url: str) -> dict:
         status = "UNKNOWN"
 
     return {
-        "url": url,
+        "url": clean_url,
         "title": title,
         "status": status,
         "cta_buttons": cta_texts[:10],
@@ -119,11 +130,13 @@ def send_email(subject: str, html_body: str) -> None:
 
 
 def main() -> None:
-    bms_url = os.environ.get("BMS_URL", "").strip()
-    if not bms_url:
+    raw_url = os.environ.get("BMS_URL", "")
+    if not raw_url.strip():
         raise SystemExit("❌ BMS_URL is missing.")
 
+    bms_url = sanitize_url(raw_url)
     print(f"Checking event URL: {bms_url}")
+
     current = fetch_event_state(bms_url)
     print(f"Title: {current['title']}")
     print(f"Detected status: {current['status']} | CTAs: {current['cta_buttons']}")
