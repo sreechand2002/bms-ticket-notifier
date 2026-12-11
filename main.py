@@ -23,10 +23,13 @@ def sanitize_url(raw_url: str) -> str:
 
 def fetch_event_state(url: str) -> dict:
     clean_url = sanitize_url(url)
+    proxy = os.getenv("BMS_PROXY", "").strip()
+    proxies = {"http": proxy, "https": proxy} if proxy else None
 
     resp = requests.get(
         clean_url,
         impersonate="chrome",
+        proxies=proxies,
         timeout=30,
     )
     resp.raise_for_status()
